@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab 7 – How get_spans() works and how PARSEVAL scores a tree</title>
+<style>
+:root{
+  --bg:#f6f5f1; --card:#ffffff; --ink:#1f2328; --muted:#666b72; --line:#dcd8cf;
+  --accent:#2f5bea; --accentbg:#e8eefe;
+  --keep:#1f8a4c; --keepbg:#e2f4e9;
+  --skip:#9aa0a6; --skipbg:#eff1f3;
+  --active:#e0a400; --activebg:#fff3c4;
+  --bad:#c8372d; --badbg:#fbe3e0;
+  --gold:#a86a12; --goldbg:#fbf0dc;
+  --hyp:#5a4bd1; --hypbg:#ecebfb;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:28px 32px 8px;max-width:1400px;margin:0 auto}
+h1{margin:0 0 4px;font-size:28px}
+h2{margin:0 0 6px;font-size:22px}
+h3{margin:0 0 8px;font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.sub{color:var(--muted);margin:0}
+main{max-width:1400px;margin:0 auto;padding:8px 32px 48px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 24px;margin:18px 0;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.fence{display:flex;align-items:center;gap:0;flex-wrap:wrap;font-size:20px;margin:12px 0 6px}
+.fence .pos{font-family:ui-monospace,monospace;color:var(--accent);font-weight:700;padding:0 10px;border-left:2px dashed #b9c6f7}
+.fence .pos:first-child{border-left:none}
+.fence .w{padding:4px 12px;background:#f1efe9;border-radius:6px}
+.tip{background:var(--accentbg);border-left:4px solid var(--accent);padding:10px 14px;border-radius:6px;margin-top:10px}
+
+/* controls */
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 6px}
+button,select{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 14px;cursor:pointer}
+button:hover{background:#f3f2ee}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.primary:hover{background:#2148c9}
+.controls label{color:var(--muted);font-size:14px;display:flex;align-items:center;gap:6px}
+.scrub{flex:1;min-width:200px}
+.counter{font-family:ui-monospace,monospace;color:var(--muted);font-size:14px;min-width:90px;text-align:right}
+
+.grid{display:grid;grid-template-columns:1fr;gap:18px}
+@media(min-width:1150px){.grid{grid-template-columns:1.25fr 1fr}}
+
+.panel{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fff}
+svg{width:100%;height:auto;display:block}
+
+/* explanation box */
+.msg{min-height:84px;font-size:18px;background:var(--activebg);border:1px solid #f0dc8a;border-radius:10px;padding:14px 16px;margin-top:12px}
+.msg b{color:#7a5200}
+
+/* code */
+.code{font-family:ui-monospace,monospace;font-size:14.5px;background:#1e1f24;color:#e6e6e6;border-radius:10px;padding:10px 0;overflow-x:auto}
+.code .ln{display:block;padding:1px 14px;white-space:pre;border-left:4px solid transparent;transition:background .2s}
+.code .ln .no{color:#6c7080;display:inline-block;width:22px}
+.code .ln.on{background:#3d3a20;border-left-color:var(--active)}
+.kw{color:#ff7ab2}.fn{color:#7cc4ff}.num{color:#d9c97c}
+
+/* vars & stack */
+.vars{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-family:ui-monospace,monospace;font-size:14.5px}
+.vars .k{color:var(--muted)}
+.stack{display:flex;flex-direction:column;gap:6px;font-family:ui-monospace,monospace;font-size:13.5px}
+.frame{border:1px solid #c9d4fb;background:var(--accentbg);border-radius:8px;padding:6px 10px}
+.frame.top{border-color:var(--active);background:var(--activebg)}
+.frame .sig{font-weight:700}
+.frame .sp{color:#444;word-break:break-word}
+.empty{color:var(--muted);font-style:italic;font-size:14px}
+
+.chips{display:flex;flex-direction:column;gap:6px}
+.chip{font-family:ui-monospace,monospace;font-size:14.5px;background:var(--keepbg);border:1px solid #a9dcbc;border-radius:8px;padding:5px 10px;display:flex;justify-content:space-between;gap:12px}
+.chip .words{color:var(--muted);font-family:system-ui;font-size:13.5px}
+.chip.new{animation:pop .6s ease}
+@keyframes pop{0%{transform:scale(.6);opacity:0;background:#fff3c4}60%{transform:scale(1.05)}100%{transform:scale(1);opacity:1}}
+
+/* tree svg */
+.edge{stroke:#b9b5ac;stroke-width:1.5;fill:none}
+.edge.toword{stroke-dasharray:3 4}
+.node rect{fill:#fff;stroke:#b9b5ac;stroke-width:1.5;transition:all .25s}
+.node text{font-size:14px;font-weight:600;fill:var(--ink);text-anchor:middle;dominant-baseline:central}
+.node.kept rect{fill:var(--keepbg);stroke:var(--keep)}
+.node.skipped rect{fill:var(--skipbg);stroke:var(--skip);stroke-dasharray:4 3}
+.node.skipped text{fill:var(--skip);text-decoration:line-through}
+.node.onstack rect{stroke:var(--accent);stroke-width:2.5}
+.node.active rect{fill:var(--activebg);stroke:var(--active);stroke-width:3.5}
+.word{font-size:17px;text-anchor:middle;dominant-baseline:central;fill:#333;font-style:italic}
+.wordbg{fill:transparent;transition:fill .25s}
+.wordbg.on{fill:#ffe58a}
+.boundary{stroke:#b9c6f7;stroke-dasharray:2 4;stroke-width:1.5}
+.idx{font-family:ui-monospace,monospace;font-size:15px;font-weight:700;fill:var(--accent);text-anchor:middle}
+.bracket path{fill:none;stroke:var(--active);stroke-width:3}
+.bracket text{font-family:ui-monospace,monospace;font-size:14px;font-weight:700;fill:#7a5200;text-anchor:middle}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13.5px;color:var(--muted);margin-top:8px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:16px;height:12px;border-radius:3px;display:inline-block;border:1.5px solid}
+
+/* part 2 */
+.sbr path{fill:none;stroke-width:2.5;transition:stroke .25s}
+.sbr text{font-family:ui-monospace,monospace;font-size:13px;font-weight:700;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:5px;transition:fill .25s}
+.sbr.gold path{stroke:var(--gold)} .sbr.gold text{fill:var(--gold)}
+.sbr.hyp path{stroke:var(--hyp)} .sbr.hyp text{fill:var(--hyp)}
+.sbr.ok path{stroke:var(--keep)} .sbr.ok text{fill:var(--keep)}
+.sbr.bad path{stroke:var(--bad)} .sbr.bad text{fill:var(--bad)}
+.sbr.missed path{stroke:#e07b00;stroke-dasharray:6 4} .sbr.missed text{fill:#e07b00}
+.sbr.cur path{stroke-width:5}
+.sbr.cur text{font-size:15px}
+.sbr.dim{opacity:.35}
+.zone{font-size:13px;font-weight:700;letter-spacing:.06em;fill:var(--muted)}
+
+.lists{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+table{border-collapse:collapse;width:100%;font-family:ui-monospace,monospace;font-size:14.5px}
+td,th{padding:5px 8px;border-bottom:1px solid #eee;text-align:left}
+th{font-family:system-ui;font-size:13px;color:var(--muted);font-weight:600}
+tr.cur td{background:var(--activebg)}
+tr.hit td{background:var(--keepbg)}
+tr.badrow td{background:var(--badbg)}
+tr.miss td{background:#fff0dd}
+.status{font-family:system-ui;font-weight:700}
+.status.ok{color:var(--keep)} .status.bad{color:var(--bad)} .status.miss{color:#e07b00}
+
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:14px}
+.metric{border:1px solid var(--line);border-radius:12px;padding:14px 16px;opacity:.35;transition:opacity .35s,transform .35s;background:#fff}
+.metric.show{opacity:1}
+.metric.now{border-color:var(--active);box-shadow:0 0 0 3px #ffe9a3;transform:translateY(-2px)}
+.metric .name{font-weight:700;font-size:17px}
+.metric .q{color:var(--muted);font-size:14px;margin-bottom:8px}
+.frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;font-family:ui-monospace,monospace;margin:0 4px}
+.frac .t{border-bottom:2px solid var(--ink);padding:0 6px}
+.frac .b{padding:0 6px}
+.metric .val{font-size:30px;font-weight:800;font-family:ui-monospace,monospace}
+.metric .calc{font-size:17px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:4px 0}
+.counts{display:flex;gap:18px;flex-wrap:wrap;font-family:ui-monospace,monospace;font-size:16px;margin-top:10px}
+.counts div{background:#f3f2ee;border-radius:8px;padding:6px 12px}
+.counts b{font-size:20px}
+
+.summary td,.summary th{text-align:center}
+.summary td:first-child,.summary th:first-child{text-align:left}
+.hl{background:var(--keepbg)}
+footer{color:var(--muted);font-size:13px;text-align:center;padding-bottom:30px}
+kbd{font-family:ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-size:12.5px;background:#fff}
+</style>
+</head>
+<body>
+<header>
+  <h1>Lab 7 · How <code>get_spans()</code> works, and how PARSEVAL scores a tree</h1>
+  <p class="sub">Sentence: <i>Book the flight through Houston</i> · Step through the animation with the buttons or <kbd>←</kbd> <kbd>→</kbd> and <kbd>Space</kbd>.</p>
+</header>
+
+<main>
+
+<!-- ============ KEY IDEA ============ -->
+<section class="card">
+  <h2>Key idea: positions are the gaps <i>between</i> the words</h2>
+  <div class="fence">
+    <span class="pos">0</span><span class="w">book</span>
+    <span class="pos">1</span><span class="w">the</span>
+    <span class="pos">2</span><span class="w">flight</span>
+    <span class="pos">3</span><span class="w">through</span>
+    <span class="pos">4</span><span class="w">houston</span>
+    <span class="pos">5</span>
+  </div>
+  <p>A constituent is written as <code>(label, start, end)</code>. It covers the words from gap <code>start</code> to gap <code>end</code>.
+     So <code>('NP', 1, 5)</code> = <i>the flight through houston</i>, and <code>('NP', 4, 5)</code> = <i>houston</i>.
+     The number of words is always <code>end − start</code>.</p>
+  <div class="tip"><b>What get_spans() does:</b> it walks the tree from the top. Each node needs to know <b>where it starts</b> (<code>start</code>).
+    Its <b>end</b> is <code>start + number of words under it</code>. After a child finishes, <code>start</code> moves forward by that child's words, so the <b>next</b> child knows where <i>it</i> starts.</div>
+</section>
+
+<!-- ============ PART 1 ============ -->
+<section class="card" id="part1">
+  <h2>Part 1 · Watch <code>get_spans(tree)</code> run, line by line</h2>
+  <div class="controls">
+    <label>Tree:
+      <select id="p1tree">
+        <option value="gold">Gold tree (book [the flight through Houston])</option>
+        <option value="t0">Tree 0 ([book the flight] through Houston)</option>
+        <option value="t1">Tree 1 (Verb + helper VP@$@Verb)</option>
+      </select>
+    </label>
+    <button id="p1reset" title="Back to the start">⏮</button>
+    <button id="p1prev" title="Previous step (←)">◀ Prev</button>
+    <button id="p1play" class="primary" title="Play / pause (Space)">▶ Play</button>
+    <button id="p1next" title="Next step (→)">Next ▶</button>
+    <label>Speed <input type="range" id="p1speed" min="250" max="2500" step="50" value="1300" style="direction:rtl"></label>
+    <input type="range" id="p1scrub" class="scrub" min="0" max="0" value="0">
+    <span class="counter" id="p1count"></span>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <svg id="p1svg"></svg>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--activebg);border-color:var(--active)"></i>current node (<code>tree</code>)</span>
+          <span><i class="sw" style="background:#fff;border-color:var(--accent)"></i>waiting on the call stack</span>
+          <span><i class="sw" style="background:var(--keepbg);border-color:var(--keep)"></i>phrase → kept</span>
+          <span><i class="sw" style="background:var(--skipbg);border-color:var(--skip);border-style:dashed"></i>POS tag → skipped</span>
+          <span><i class="sw" style="background:#fff;border-color:var(--active)"></i>yellow bracket = [start, end]</span>
+        </div>
+      </div>
+      <div class="msg" id="p1msg"></div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div>
+        <h3>The code</h3>
+        <div class="code" id="p1code"></div>
+        <div style="font-size:13.5px;color:var(--muted);margin-top:6px">POS_TAGS = {"Verb", "Noun", "Det", "Preposition", "ProperNoun"}</div>
+      </div>
+      <div class="panel">
+        <h3>Variables in the current call</h3>
+        <div class="vars" id="p1vars"></div>
+      </div>
+      <div class="panel">
+        <h3>Call stack <span style="text-transform:none;letter-spacing:0">(newest on top)</span></h3>
+        <div class="stack" id="p1stack"></div>
+      </div>
+      <div class="panel">
+        <h3>Spans added so far</h3>
+        <div class="chips" id="p1chips"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PART 2 ============ -->
+<section class="card" id="part2">
+  <h2>Part 2 · Compare the spans and compute Precision, Recall, F1</h2>
+  <p class="sub">We run <code>get_spans()</code> on the gold tree and on one parser tree. Then we check every hypothesis span: is the <b>same label, same start, same end</b> in the gold set?</p>
+  <div class="controls">
+    <label>Hypothesis:
+      <select id="p2tree">
+        <option value="t0">Tree 0 ([book the flight] through Houston)</option>
+        <option value="t1">Tree 1 (Verb + helper VP@$@Verb)</option>
+        <option value="t2">Tree 2 (book [the flight through Houston])</option>
+      </select>
+    </label>
+    <button id="p2reset">⏮</button>
+    <button id="p2prev">◀ Prev</button>
+    <button id="p2play" class="primary">▶ Play</button>
+    <button id="p2next">Next ▶</button>
+    <label>Speed <input type="range" id="p2speed" min="400" max="3500" step="50" value="1900" style="direction:rtl"></label>
+    <span class="counter" id="p2count"></span>
+  </div>
+
+  <div class="panel"><svg id="p2svg"></svg>
+    <div class="legend">
+      <span><i class="sw" style="border-color:var(--gold)"></i>gold span (above the words)</span>
+      <span><i class="sw" style="border-color:var(--hyp)"></i>hypothesis span (below the words)</span>
+      <span><i class="sw" style="border-color:var(--keep);background:var(--keepbg)"></i>match ✔</span>
+      <span><i class="sw" style="border-color:var(--bad);background:var(--badbg)"></i>wrong ✘</span>
+      <span><i class="sw" style="border-color:#e07b00;border-style:dashed"></i>gold span the parser missed</span>
+    </div>
+  </div>
+  <div class="msg" id="p2msg"></div>
+
+  <div class="lists" style="margin-top:14px">
+    <div class="panel"><h3 style="color:var(--hyp)">Hypothesis spans</h3><table id="p2hyp"></table></div>
+    <div class="panel"><h3 style="color:var(--gold)">Gold spans</h3><table id="p2gold"></table></div>
+  </div>
+
+  <div class="counts" id="p2counts"></div>
+
+  <div class="metrics">
+    <div class="metric" id="mP">
+      <div class="name">Precision</div>
+      <div class="q">Of everything the parser <b>said</b>, how much is right?</div>
+      <div class="calc" id="mPcalc"></div><div class="val" id="mPval">?</div>
+    </div>
+    <div class="metric" id="mR">
+      <div class="name">Recall</div>
+      <div class="q">Of everything that <b>should</b> be there, how much did the parser find?</div>
+      <div class="calc" id="mRcalc"></div><div class="val" id="mRval">?</div>
+    </div>
+    <div class="metric" id="mF">
+      <div class="name">F1</div>
+      <div class="q">One number that balances P and R (harmonic mean).</div>
+      <div class="calc" id="mFcalc"></div><div class="val" id="mFval">?</div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:18px">
+    <h3>All three trees against the gold tree</h3>
+    <table class="summary" id="summary"></table>
+  </div>
+</section>
+
+</main>
+<footer>Lab 7 · PARSEVAL · same trees and the same get_spans() as the notebook</footer>
+
+<script>
+/* ================= DATA (same as the notebook) ================= */
+const POS_TAGS = new Set(["Verb","Noun","Det","Preposition","ProperNoun"]);
+const TREE_SRC = {
+  gold:"(S (Verb book) (NP (Det the) (Nominal (Nominal flight) (PP (Preposition through) (NP houston)))))",
+  t0:  "(S (VP (Verb book) (NP (Det the) (Nominal flight))) (PP (Preposition through) (NP houston)))",
+  t1:  "(S (Verb book) (VP@$@Verb (NP (Det the) (Nominal flight)) (PP (Preposition through) (NP houston))))",
+  t2:  "(S (Verb book) (NP (Det the) (Nominal (Nominal flight) (PP (Preposition through) (NP houston)))))"
+};
+const TREE_NAME = {gold:"gold", t0:"Tree 0", t1:"Tree 1", t2:"Tree 2"};
+const WORDS = ["book","the","flight","through","houston"];
+
+function parseTree(src){
+  const tok = src.replace(/\(/g," ( ").replace(/\)/g," ) ").trim().split(/\s+/);
+  let p = 0, id = 0;
+  function node(){
+    p++;                                   // skip "("
+    const n = {label: tok[p++], children: [], id: id++};
+    while (tok[p] !== ")"){
+      if (tok[p] === "(") n.children.push(node());
+      else n.children.push(tok[p++]);
+    }
+    p++;                                   // skip ")"
+    return n;
+  }
+  return node();
+}
+const nLeaves = n => typeof n === "string" ? 1 : n.children.reduce((a,c)=>a+nLeaves(c),0);
+function getSpans(tree, start=0){            // exact copy of the Python function
+  let spans = [];
+  if (!POS_TAGS.has(tree.label)) spans.push([tree.label, start, start + nLeaves(tree)]);
+  for (const child of tree.children){
+    if (typeof child !== "string"){
+      spans = spans.concat(getSpans(child, start));
+      start += nLeaves(child);
+    }
+  }
+  return spans;
+}
+const fmt = s => `('${s[0]}', ${s[1]}, ${s[2]})`;
+const key = s => s.join("|");
+const wordsOf = (s,e) => WORDS.slice(s,e).join(" ");
+const svgEl = (tag, attrs={}, parent) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const $ = id => document.getElementById(id);
+
+/* geometry shared by both parts */
+const SP = 118, PAD = 26;
+const gapX = i => PAD + i*SP;               // x of gap i (0..5)
+const wordX = i => PAD + (i+0.5)*SP;        // x of word i
+const W = PAD*2 + WORDS.length*SP;
+
+/* ================= PART 1 ================= */
+const CODE = [
+ '<span class="kw">def</span> <span class="fn">get_spans</span>(tree, start=<span class="num">0</span>):',
+ '    spans = <span class="fn">set</span>()',
+ '    <span class="kw">if</span> tree.label() <span class="kw">not in</span> POS_TAGS:',
+ '        spans.add((tree.label(), start, start + <span class="fn">len</span>(tree.leaves())))',
+ '    <span class="kw">for</span> child <span class="kw">in</span> tree:',
+ '        <span class="kw">if</span> <span class="fn">isinstance</span>(child, Tree):',
+ '            spans |= get_spans(child, start)',
+ '            start += <span class="fn">len</span>(child.leaves())',
+ '    <span class="kw">return</span> spans'
+];
+$("p1code").innerHTML = CODE.map((l,i)=>`<span class="ln" data-l="${i+1}"><span class="no">${i+1}</span>${l}</span>`).join("");
+
+function buildTrace(root){
+  const steps = [], stack = [], states = {}, added = [];
+  let depthCall = 0;
+  function snap(o, node){
+    steps.push({
+      lines: o.lines, msg: o.msg, active: node.id, span: o.span || null, word: (o.word ?? null),
+      newSpan: o.newSpan || null, vars: o.vars,
+      stack: stack.map(f => ({label:f.node.label, id:f.node.id, start0:f.start0, start:f.start, spans:f.spans.slice()})),
+      states: {...states}, added: added.slice()
+    });
+  }
+  function rec(node, start){
+    const frame = {node, start, start0:start, spans:[]};
+    stack.push(frame);
+    const n = nLeaves(node), end = start + n, isPos = POS_TAGS.has(node.label);
+    const baseVars = () => [["tree", node.label], ["start", frame.start]];
+
+    snap({lines:[1,2], vars: baseVars(),
+      msg: depthCall === 0
+        ? `Start: <b>get_spans(${node.label})</b> is called on the whole tree with <b>start = 0</b> (the first gap). A new empty set <code>spans</code> is made.`
+        : `Line 7 called <b>get_spans(${node.label}, start=${start})</b>. A new call begins with its own empty <code>spans</code> set. ${node.label} starts at gap <b>${start}</b>.`}, node);
+    depthCall++;
+
+    snap({lines:[3], span:[start,end], vars: [...baseVars(), ["len(tree.leaves())", n], ["end", `${start} + ${n} = ${end}`], ["in POS_TAGS?", isPos ? "yes" : "no"]],
+      msg: isPos
+        ? `Is <b>${node.label}</b> in POS_TAGS? <b>Yes</b>, it is a part-of-speech tag, so we do <b>not</b> add it. (It covers [${start}, ${end}] = <i>${wordsOf(start,end)}</i>.)`
+        : `Is <b>${node.label}</b> in POS_TAGS? <b>No</b>, it is a phrase, so we keep it. It has <b>${n}</b> word(s) under it, so end = ${start} + ${n} = <b>${end}</b>.`}, node);
+
+    if (isPos){ states[node.id] = "skipped"; }
+    else {
+      const sp = [node.label, start, end];
+      frame.spans.push(sp); added.push(sp); states[node.id] = "kept";
+      snap({lines:[4], span:[start,end], newSpan:sp, vars: [...baseVars(), ["end", end], ["added", fmt(sp)]],
+        msg: `Add <b>${fmt(sp)}</b> → <i>${wordsOf(start,end)}</i>`}, node);
+    }
+
+    node.children.forEach((child, ci) => {
+      if (typeof child === "string"){
+        const wi = frame.start;            // the word sits at the current start
+        snap({lines:[5,6], word: wi, vars: [...baseVars(), ["child", `'${child}'`], ["isinstance(child, Tree)", "False"]],
+          msg: `Loop: the child is the word <b>'${child}'</b>. A word is a string, not a Tree, so line 6 is False and nothing happens.`}, node);
+      } else {
+        snap({lines:[5,6], vars: [...baseVars(), ["child", child.label], ["isinstance(child, Tree)", "True"]],
+          msg: `Loop: child ${ci+1} of ${node.label} is <b>${child.label}</b>. It is a Tree, so we go inside it with the <b>current start = ${frame.start}</b>.`}, node);
+        const ret = rec(child, frame.start);
+        frame.spans.push(...ret);
+        snap({lines:[7], vars: [...baseVars(), ["returned", ret.length ? ret.map(fmt).join(", ") : "{}"]],
+          msg: ret.length
+            ? `Back in <b>${node.label}</b>. The call on ${child.label} returned ${ret.length} span(s). <code>spans |= …</code> joins them into ${node.label}'s set.`
+            : `Back in <b>${node.label}</b>. The call on ${child.label} returned an <b>empty</b> set (it was only a POS tag), so nothing is joined.`}, node);
+        const old = frame.start, k = nLeaves(child);
+        frame.start += k;
+        snap({lines:[8], vars: [["tree", node.label], ["start", `${old} + ${k} = ${frame.start}`]],
+          msg: `Move start forward past ${child.label}'s ${k} word(s): start = ${old} + ${k} = <b>${frame.start}</b>. ` +
+               (ci < node.children.length-1 ? `So the next child starts at gap <b>${frame.start}</b>.` : `That was the last child.`)}, node);
+      }
+    });
+
+    depthCall--;
+    snap({lines:[9], vars: [["tree", node.label], ["return", frame.spans.length ? `${frame.spans.length} span(s)` : "{} (empty)"]],
+      msg: depthCall === 0
+        ? `<b>Done!</b> get_spans returns <b>${frame.spans.length} spans</b>. These are exactly the spans printed in the notebook. POS tags (Verb, Det, Preposition…) are not in the list.`
+        : `<b>${node.label}</b> is finished. It returns ${frame.spans.length ? `<b>${frame.spans.length}</b> span(s): ${frame.spans.map(fmt).join(", ")}` : "an <b>empty</b> set"} to its parent.`}, node);
+    stack.pop();
+    return frame.spans;
+  }
+  rec(root, 0);
+  return steps;
+}
+
+let p1 = {tree:null, steps:[], k:0, timer:null, geo:null};
+
+function drawTree(svg, root){
+  svg.innerHTML = "";
+  const ROW = 58, TOP = 26;
+  let leaf = 0, maxD = 0;
+  const nodes = [];
+  (function walk(n, d){
+    n.depth = d; maxD = Math.max(maxD, d); nodes.push(n);
+    const xs = []; n.kids = [];
+    n.children.forEach(c => {
+      if (typeof c === "string"){ const i = leaf++; xs.push(wordX(i)); n.kids.push({word:i}); }
+      else { walk(c, d+1); xs.push(c.x); n.kids.push({node:c}); }
+    });
+    n.x = xs.reduce((a,b)=>a+b,0)/xs.length; n.y = TOP + d*ROW;
+  })(root, 0);
+  const wordY = TOP + (maxD+1)*ROW, idxY = wordY + 36, brY = idxY + 26, H = brY + 34;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+  for (let i=0;i<=WORDS.length;i++) svgEl("line",{class:"boundary",x1:gapX(i),x2:gapX(i),y1:wordY-20,y2:idxY-14},svg);
+  const gE = svgEl("g",{},svg);
+  nodes.forEach(n => n.kids.forEach(k => {
+    if (k.node) svgEl("line",{class:"edge",x1:n.x,y1:n.y+13,x2:k.node.x,y2:k.node.y-13},gE);
+    else svgEl("line",{class:"edge toword",x1:n.x,y1:n.y+13,x2:wordX(k.word),y2:wordY-15},gE);
+  }));
+  const wordBgs = WORDS.map((w,i) => {
+    const r = svgEl("rect",{class:"wordbg",x:wordX(i)-SP/2+8,y:wordY-15,width:SP-16,height:30,rx:6},svg);
+    const t = svgEl("text",{class:"word",x:wordX(i),y:wordY},svg); t.textContent = w;
+    return r;
+  });
+  for (let i=0;i<=WORDS.length;i++){ const t = svgEl("text",{class:"idx",x:gapX(i),y:idxY},svg); t.textContent = i; }
+  const br = svgEl("g",{class:"bracket"},svg);
+  const brPath = svgEl("path",{},br), brText = svgEl("text",{y:brY+22},br);
+  const nodeEls = {};
+  nodes.forEach(n => {
+    const g = svgEl("g",{class:"node"},svg);
+    const w = Math.max(40, n.label.length*8.6 + 18);
+    svgEl("rect",{x:n.x-w/2,y:n.y-13,width:w,height:26,rx:7},g);
+    const t = svgEl("text",{x:n.x,y:n.y},g); t.textContent = n.label;
+    nodeEls[n.id] = g;
+  });
+  return {nodeEls, wordBgs, br, brPath, brText, brY};
+}
+
+function loadP1(name){
+  stopP1();
+  p1.tree = parseTree(TREE_SRC[name]);
+  p1.geo = drawTree($("p1svg"), p1.tree);
+  p1.steps = buildTrace(p1.tree);
+  p1.k = 0;
+  $("p1scrub").max = p1.steps.length - 1;
+  renderP1();
+}
+
+function renderP1(){
+  const s = p1.steps[p1.k], g = p1.geo;
+  const onStack = new Set(s.stack.map(f => f.id));
+  for (const id in g.nodeEls){
+    const el = g.nodeEls[id];
+    el.setAttribute("class", "node " + (s.states[id]||"") + (onStack.has(+id) ? " onstack" : "") + (s.active === +id ? " active" : ""));
+  }
+  g.wordBgs.forEach((r,i) => r.setAttribute("class", "wordbg" + (s.word === i ? " on" : "")));
+  if (s.span){
+    const [a,b] = s.span, y = g.brY;
+    g.brPath.setAttribute("d", `M ${gapX(a)+5} ${y-10} L ${gapX(a)+5} ${y} L ${gapX(b)-5} ${y} L ${gapX(b)-5} ${y-10}`);
+    g.brText.setAttribute("x", (gapX(a)+gapX(b))/2);
+    g.brText.textContent = `start=${a}  end=${b}`;
+    g.br.style.display = "";
+  } else g.br.style.display = "none";
+
+  document.querySelectorAll("#p1code .ln").forEach(l => l.classList.toggle("on", s.lines.includes(+l.dataset.l)));
+  $("p1msg").innerHTML = s.msg;
+  $("p1vars").innerHTML = s.vars.map(([k,v]) => `<span class="k">${k}</span><span>${v}</span>`).join("");
+  const fr = s.stack.slice().reverse();
+  $("p1stack").innerHTML = fr.map((f,i) =>
+    `<div class="frame${i===0?" top":""}"><div class="sig">get_spans(${f.label}, start=${f.start0})</div>
+     <div class="sp">start now = ${f.start} · spans = ${f.spans.length ? "{" + f.spans.map(fmt).join(", ") + "}" : "{}"}</div></div>`).join("")
+     || `<div class="empty">empty: all calls have returned</div>`;
+  $("p1chips").innerHTML = s.added.length
+    ? s.added.map(sp => `<div class="chip${s.newSpan && key(sp)===key(s.newSpan) ? " new" : ""}"><span>${fmt(sp)}</span><span class="words">${wordsOf(sp[1],sp[2])}</span></div>`).join("")
+    : `<div class="empty">nothing yet</div>`;
+  $("p1count").textContent = `step ${p1.k+1}/${p1.steps.length}`;
+  $("p1scrub").value = p1.k;
+}
+function stepP1(d){ const k = Math.min(p1.steps.length-1, Math.max(0, p1.k+d)); if (k!==p1.k){ p1.k=k; renderP1(); } else if (d>0) stopP1(); }
+function stopP1(){ clearInterval(p1.timer); p1.timer=null; $("p1play").textContent="▶ Play"; }
+function playP1(){
+  if (p1.timer) return stopP1();
+  if (p1.k >= p1.steps.length-1){ p1.k = 0; renderP1(); }
+  $("p1play").textContent = "⏸ Pause";
+  const tick = () => { stepP1(1); };
+  p1.timer = setInterval(tick, +$("p1speed").value);
+}
+$("p1tree").onchange = e => loadP1(e.target.value);
+$("p1prev").onclick = () => { stopP1(); stepP1(-1); };
+$("p1next").onclick = () => { stopP1(); stepP1(1); };
+$("p1reset").onclick = () => { stopP1(); p1.k=0; renderP1(); };
+$("p1play").onclick = playP1;
+$("p1scrub").oninput = e => { stopP1(); p1.k = +e.target.value; renderP1(); };
+$("p1speed").oninput = () => { if (p1.timer){ stopP1(); playP1(); } };
+
+/* ================= PART 2 ================= */
+const GOLD = parseTree(TREE_SRC.gold);
+const goldSpans = getSpans(GOLD).sort((a,b)=>a[1]-b[1] || b[2]-a[2]);
+const goldSet = new Set(goldSpans.map(key));
+
+function parseval(hypName){
+  const hyp = getSpans(parseTree(TREE_SRC[hypName]));
+  const correct = hyp.filter(s => goldSet.has(key(s))).length;
+  const P = correct/hyp.length, R = correct/goldSpans.length;
+  const F = correct ? 2*P*R/(P+R) : 0;
+  return {hyp, correct, P, R, F};
+}
+
+let p2 = {name:null, hyp:[], steps:[], k:0, timer:null, els:null};
+
+function levels(spans){
+  const placed = [], lv = {};
+  spans.slice().sort((a,b)=>(a[2]-a[1])-(b[2]-b[1]) || a[1]-b[1]).forEach(s => {
+    let l = 0;
+    while (placed.some(p => p.l===l && p.s[1] < s[2] && s[1] < p.s[2])) l++;
+    placed.push({s,l}); lv[key(s)] = l;
+  });
+  return lv;
+}
+
+function drawSpanChart(svg, gold, hyp){
+  svg.innerHTML = "";
+  const gl = levels(gold), hl = levels(hyp);
+  const LG = Math.max(...Object.values(gl))+1, LH = Math.max(...Object.values(hl))+1, STEP = 34;
+  const wordY = 40 + LG*STEP + 10, idxY = wordY + 30, H = idxY + 30 + LH*STEP + 10;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const zg = svgEl("text",{class:"zone",x:6,y:16},svg); zg.textContent = "GOLD";
+  const zh = svgEl("text",{class:"zone",x:6,y:H-6},svg); zh.textContent = "HYPOTHESIS";
+  for (let i=0;i<=WORDS.length;i++) svgEl("line",{class:"boundary",x1:gapX(i),x2:gapX(i),y1:24,y2:H-18},svg);
+  WORDS.forEach((w,i)=>{ const t=svgEl("text",{class:"word",x:wordX(i),y:wordY},svg); t.textContent=w; });
+  for (let i=0;i<=WORDS.length;i++){ const t=svgEl("text",{class:"idx",x:gapX(i),y:idxY},svg); t.textContent=i; }
+  const els = {gold:{}, hyp:{}};
+  const mk = (s, side, l) => {
+    const up = side==="gold";
+    const y = up ? wordY - 34 - l*STEP : idxY + 30 + l*STEP;
+    const t = up ? 8 : -8;
+    const g = svgEl("g",{class:`sbr ${side}`},svg);
+    const x1 = gapX(s[1])+6, x2 = gapX(s[2])-6;
+    svgEl("path",{d:`M ${x1} ${y} L ${x1} ${y+t} M ${x1} ${y} L ${x2} ${y} L ${x2} ${y+t}`},g);
+    const tx = svgEl("text",{x:(x1+x2)/2, y: y+4},g); tx.textContent = s[0];
+    return g;
+  };
+  gold.forEach(s => els.gold[key(s)] = mk(s,"gold",gl[key(s)]));
+  hyp.forEach(s => els.hyp[key(s)] = mk(s,"hyp",hl[key(s)]));
+  return els;
+}
+
+function buildCompare(hyp){
+  const steps = [], verdict = {}, goldHit = {};
+  let correct = 0;
+  const base = () => ({verdict:{...verdict}, goldHit:{...goldHit}, correct});
+  steps.push({...base(), phase:"intro", cur:null, gcur:null,
+    msg:`<b>get_spans(gold)</b> gives ${goldSpans.length} spans (top, gold). <b>get_spans(${TREE_NAME[p2.name]})</b> gives ${hyp.length} spans (bottom, purple). Now we take the hypothesis spans <b>one by one</b> and look for the exact same (label, start, end) in the gold set.`});
+  hyp.forEach(s => {
+    const k = key(s);
+    if (goldSet.has(k)){
+      correct++; verdict[k] = "ok"; goldHit[k] = true;
+      steps.push({...base(), phase:"check", cur:k, gcur:k,
+        msg:`<b>${fmt(s)}</b>: the gold set has <b>${fmt(s)}</b> too. Same label, same start, same end → <b style="color:var(--keep)">correct ✔</b>. correct = <b>${correct}</b>`});
+    } else {
+      verdict[k] = "bad";
+      const same = goldSpans.find(g => g[1]===s[1] && g[2]===s[2]);
+      steps.push({...base(), phase:"check", cur:k, gcur: same ? key(same) : null,
+        msg: same
+          ? `<b>${fmt(s)}</b>: gold has <b>${fmt(same)}</b> at the <b>same position</b> [${s[1]}, ${s[2]}], but the <b>label is different</b> (${s[0]} ≠ ${same[0]}) → <b style="color:var(--bad)">wrong ✘</b>. All three parts must match.`
+          : `<b>${fmt(s)}</b> = <i>${wordsOf(s[1],s[2])}</i>. Gold has <b>no constituent</b> from ${s[1]} to ${s[2]}. In the gold meaning, these words are not one phrase → <b style="color:var(--bad)">wrong ✘</b>.`});
+    }
+  });
+  const P = correct/hyp.length, R = correct/goldSpans.length, F = correct ? 2*P*R/(P+R) : 0;
+  const missed = goldSpans.filter(g => !goldHit[key(g)]);
+  steps.push({...base(), phase:"P", cur:null, gcur:null, P,R,F,
+    msg:`<b>Precision</b> looks at the <b>hypothesis</b>: ${correct} of its ${hyp.length} spans are correct. P = ${correct}/${hyp.length} = <b>${P.toFixed(2)}</b>.` + (correct<hyp.length ? ` The red spans lower precision: the parser said things that are not in the gold tree.` : ` Every span the parser gave is right.`)});
+  steps.push({...base(), phase:"R", cur:null, gcur:null, P,R,F, showMissed:true,
+    msg:`<b>Recall</b> looks at the <b>gold tree</b>: ${correct} of its ${goldSpans.length} spans were found. R = ${correct}/${goldSpans.length} = <b>${R.toFixed(2)}</b>.` + (missed.length ? ` The parser <b>missed</b> (orange dashed): ${missed.map(fmt).join(", ")}.` : ` Nothing in the gold tree was missed.`)});
+  steps.push({...base(), phase:"F", cur:null, gcur:null, P,R,F, showMissed:true,
+    msg:`<b>F1</b> = 2·P·R / (P + R) = 2·${P.toFixed(2)}·${R.toFixed(2)} / (${P.toFixed(2)} + ${R.toFixed(2)}) = <b>${F.toFixed(2)}</b>. ` + (F===1 ? `A perfect score: this tree <b>is</b> the gold tree.` : `When P and R are equal, F1 equals them too.`)});
+  return steps;
+}
+
+function loadP2(name){
+  stopP2();
+  p2.name = name;
+  p2.hyp = getSpans(parseTree(TREE_SRC[name])).sort((a,b)=>a[1]-b[1] || b[2]-a[2]);
+  p2.els = drawSpanChart($("p2svg"), goldSpans, p2.hyp);
+  p2.steps = buildCompare(p2.hyp);
+  p2.k = 0;
+  renderP2();
+}
+const frac = (t,b) => `<span class="frac"><span class="t">${t}</span><span class="b">${b}</span></span>`;
+
+function renderP2(){
+  const s = p2.steps[p2.k];
+  const order = ["intro","check","P","R","F"], ph = order.indexOf(s.phase);
+  // chart
+  for (const k in p2.els.hyp){
+    const v = s.verdict[k];
+    p2.els.hyp[k].setAttribute("class", "sbr hyp" + (v ? " "+v : "") + (s.cur===k ? " cur" : "") + (s.cur && s.cur!==k && !v ? " dim" : ""));
+  }
+  for (const k in p2.els.gold){
+    const hit = s.goldHit[k], miss = s.showMissed && !hit;
+    p2.els.gold[k].setAttribute("class", "sbr gold" + (hit ? " ok" : "") + (miss ? " missed" : "") + (s.gcur===k ? " cur" : ""));
+  }
+  $("p2msg").innerHTML = s.msg;
+  // tables
+  $("p2hyp").innerHTML = `<tr><th>span</th><th>words</th><th>in gold?</th></tr>` + p2.hyp.map(sp => {
+    const k = key(sp), v = s.verdict[k];
+    return `<tr class="${s.cur===k ? "cur" : v==="ok" ? "hit" : v==="bad" ? "badrow" : ""}"><td>${fmt(sp)}</td><td style="font-family:system-ui;color:var(--muted)">${wordsOf(sp[1],sp[2])}</td>
+      <td class="status ${v||""}">${v==="ok" ? "✔" : v==="bad" ? "✘" : ""}</td></tr>`;
+  }).join("");
+  $("p2gold").innerHTML = `<tr><th>span</th><th>words</th><th>found?</th></tr>` + goldSpans.map(sp => {
+    const k = key(sp), hit = s.goldHit[k], miss = s.showMissed && !hit;
+    return `<tr class="${s.gcur===k ? "cur" : hit ? "hit" : miss ? "miss" : ""}"><td>${fmt(sp)}</td><td style="font-family:system-ui;color:var(--muted)">${wordsOf(sp[1],sp[2])}</td>
+      <td class="status ${hit ? "ok" : miss ? "miss" : ""}">${hit ? "✔" : miss ? "missed" : ""}</td></tr>`;
+  }).join("");
+  $("p2counts").innerHTML = `<div>correct = <b>${s.correct}</b></div><div>constituents in hypothesis = <b>${p2.hyp.length}</b></div><div>constituents in gold = <b>${goldSpans.length}</b></div>`;
+  // metrics
+  const last = p2.steps[p2.steps.length-1];
+  const set = (id, idx) => { $(id).classList.toggle("show", ph>=idx); $(id).classList.toggle("now", ph===idx); };
+  set("mP",2); set("mR",3); set("mF",4);
+  const c = last.correct;
+  $("mPcalc").innerHTML = ph>=2 ? `P = ${frac("correct","hypothesis")} = ${frac(c, p2.hyp.length)} =` : "";
+  $("mPval").textContent = ph>=2 ? last.P.toFixed(2) : "?";
+  $("mRcalc").innerHTML = ph>=3 ? `R = ${frac("correct","gold")} = ${frac(c, goldSpans.length)} =` : "";
+  $("mRval").textContent = ph>=3 ? last.R.toFixed(2) : "?";
+  $("mFcalc").innerHTML = ph>=4 ? `F1 = ${frac("2 · P · R","P + R")} = ${frac(`2 · ${last.P.toFixed(2)} · ${last.R.toFixed(2)}`, `${last.P.toFixed(2)} + ${last.R.toFixed(2)}`)} =` : "";
+  $("mFval").textContent = ph>=4 ? last.F.toFixed(2) : "?";
+  $("p2count").textContent = `step ${p2.k+1}/${p2.steps.length}`;
+}
+function stepP2(d){ const k = Math.min(p2.steps.length-1, Math.max(0, p2.k+d)); if (k!==p2.k){ p2.k=k; renderP2(); } else if (d>0) stopP2(); }
+function stopP2(){ clearInterval(p2.timer); p2.timer=null; $("p2play").textContent="▶ Play"; }
+function playP2(){
+  if (p2.timer) return stopP2();
+  if (p2.k >= p2.steps.length-1){ p2.k = 0; renderP2(); }
+  $("p2play").textContent = "⏸ Pause";
+  p2.timer = setInterval(() => stepP2(1), +$("p2speed").value);
+}
+$("p2tree").onchange = e => loadP2(e.target.value);
+$("p2prev").onclick = () => { stopP2(); stepP2(-1); };
+$("p2next").onclick = () => { stopP2(); stepP2(1); };
+$("p2reset").onclick = () => { stopP2(); p2.k=0; renderP2(); };
+$("p2play").onclick = playP2;
+$("p2speed").oninput = () => { if (p2.timer){ stopP2(); playP2(); } };
+
+/* summary table */
+(function(){
+  let h = `<tr><th>Tree</th><th>correct</th><th>hypothesis</th><th>gold</th><th>P</th><th>R</th><th>F1</th></tr>`;
+  ["t0","t1","t2"].forEach(n => {
+    const r = parseval(n);
+    h += `<tr class="${r.F===1 ? "hl" : ""}"><td>${TREE_NAME[n]}</td><td>${r.correct}</td><td>${r.hyp.length}</td><td>${goldSpans.length}</td><td>${r.P.toFixed(2)}</td><td>${r.R.toFixed(2)}</td><td><b>${r.F.toFixed(2)}</b></td></tr>`;
+  });
+  $("summary").innerHTML = h;
+})();
+
+/* keyboard: acts on the section nearest the top of the screen */
+document.addEventListener("keydown", e => {
+  if (["INPUT","SELECT"].includes(document.activeElement.tagName) && e.key !== " ") return;
+  const p2top = $("part2").getBoundingClientRect().top;
+  const inP2 = p2top < window.innerHeight*0.45;
+  if (e.key === "ArrowRight"){ e.preventDefault(); inP2 ? ($("p2next").click()) : ($("p1next").click()); }
+  else if (e.key === "ArrowLeft"){ e.preventDefault(); inP2 ? ($("p2prev").click()) : ($("p1prev").click()); }
+  else if (e.key === " "){ e.preventDefault(); inP2 ? playP2() : playP1(); }
+});
+
+loadP1("gold");
+loadP2("t0");
+</script>
+</body>
+</html>
