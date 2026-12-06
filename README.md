@@ -27,7 +27,7 @@ All lab work is done in **plain Python** and **Jupyter notebooks**, and all home
 | 4 | Part of Speech Tagging | [Lecture 5](lectures/05-pos-tagging.md) | POS Tagging |
 | 5 | Context Free Grammar and Parsing (1) | [Lecture 6](lectures/06-cfg-constituency-parsing.md) | CFG + Constituency Parsing |
 | 6 | Context Free Grammar and Parsing (2) | [Lecture 7](lectures/07-cky%20parsing.md) | CKY Parsing |
-| 7 | Text Classification | coming soon | coming soon |
+| 7 | Text Classification |  [Lecture 8](lectures/08-text-classification.md) |Lecture 8: Text Classification with Naive Bayes |
 | 8 | TBA | | |
 | 9 | Text Clustering | coming soon | coming soon |
 | 10 | Sentiment Analysis | coming soon | coming soon |
